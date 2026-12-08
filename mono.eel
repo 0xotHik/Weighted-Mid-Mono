@@ -1,15 +1,15 @@
-desc: Weighted Mid Side Mono
+desc: Weighted Mid Side Mono - 2.5kHz Band
 
 midDb:-8.4<-24,0,0.5>Mid Gain (dB)
-sideDb:0<-20,6,0.5>Side Gain (dB) / (-20 = OFF) 
 preferRight:1<0,1,1{Favor Left,Favor Right}>Preferred Guitar
+turnedOn:1<0,1,1{Off,On}>Turned on?
 outDb:0<-18,6,0.5>Output Gain (dB)
 monoPos:50<0,100,1>Mono position (0=L, 50=Center, 100=R)
 
 @init
 
 midDb = -8.40;
-sideDb = -0.00;
+turnedOn = 1;
 preferRight = 0;
 outDb = -0.37;
 monoPos = 56;
@@ -21,52 +21,141 @@ lastSideDb = 999;
 lastOutDb = 999;
 
 midGain = 1;
-sideGain = 1;
 outGain = 1;
+
+// Band-pass filter: 2500 Hz, Q = 0.7
+
+bpFreq = 2500;
+bpQ = 0.7;
+
+bpW0 = 2 * $pi * bpFreq / srate;
+bpSin = sin(bpW0);
+bpCos = cos(bpW0);
+bpAlpha = bpSin / (2 * bpQ);
+
+bpA0 = 1 + bpAlpha;
+
+bpB0 = bpAlpha / bpA0;
+bpB1 = 0;
+bpB2 = -bpAlpha / bpA0;
+
+bpA1 = -2 * bpCos / bpA0;
+bpA2 = (1 - bpAlpha) / bpA0;
+
+// Filter states
+
+midX1 = 0;
+midX2 = 0;
+midY1 = 0;
+midY2 = 0;
+
+sideX1 = 0;
+sideX2 = 0;
+sideY1 = 0;
+sideY2 = 0;
+
 
 @sample
 
 // Update Mid gain
-midDb != lastMidDb ? (
-midGain = exp(midDb * DB_2_LOG);
-lastMidDb = midDb;
-);
 
-// Update Side gain
-sideDb != lastSideDb ? (
-sideGain = sideDb <= -20 ? 0 : exp(sideDb * DB_2_LOG);
-lastSideDb = sideDb;
+midDb != lastMidDb ? (
+    midGain = exp(midDb * DB_2_LOG);
+    lastMidDb = midDb;
 );
 
 // Update output gain
+
 outDb != lastOutDb ? (
-outGain = exp(outDb * DB_2_LOG);
-lastOutDb = outDb;
+    outGain = exp(outDb * DB_2_LOG);
+    lastOutDb = outDb;
 );
 
+
 // Extract Mid and Side
+
 mid = (spl0 + spl1) * 0.5;
 side = (spl1 - spl0) * 0.5;
 
+
+// Band-pass filtering Mid
+
+midBand = bpB0 * mid
+        + bpB1 * midX1
+        + bpB2 * midX2
+        - bpA1 * midY1
+        - bpA2 * midY2;
+
+midX2 = midX1;
+midX1 = mid;
+midY2 = midY1;
+midY1 = midBand;
+
+
+// Band-pass filtering Side
+
+sideBand = bpB0 * side
+         + bpB1 * sideX1
+         + bpB2 * sideX2
+         - bpA1 * sideY1
+         - bpA2 * sideY2;
+
+sideX2 = sideX1;
+sideX1 = side;
+sideY2 = sideY1;
+sideY1 = sideBand;
+
+
 // Select preferred guitar
+
+selectedSideBand = sideBand;
+
 preferRight < 0.5 ? (
-side = -side;
+    selectedSideBand = -selectedSideBand;
 );
 
-// Weighted Mid/Side mix
-mono = mid * midGain + side * sideGain;
+
+// Apply Weighted Mid/Side ONLY to the filtered band
+// Outside the band, the signal remains ordinary Mid mono.
+
+turnedOn < 0.5 ? (
+    mono = mid;
+):
+(mono = mid
+     + midBand * (midGain - 1)
+     + selectedSideBand);
+
+// > А почему midGain - 1?
+// Потому что мы не заменяем весь сигнал Mid отфильтрованным сигналом, а корректируем исходный Mid только в выбранной частотной полосе.
+// Исходный сигнал уже содержит весь Mid:
+//
+// mono = mid;
+//
+// Теперь мы хотим изменить его составляющую в районе 2500 Гц.
+// Но midBand уже является частью mid. Поэтому нам нужно не просто добавить midBand * midGain, а заменить исходную составляющую Mid в этой полосе на её обработанную версию.
+//
+// mid−midBand+midBand⋅midGain
+//
+// Выносим midBand за скобки:
+//
+// mid+midBand⋅(midGain−1)
+//
+// Отсюда и появляется -1.
 
 // Output level
+
 mono = mono * outGain;
 
-// Mono output 
 
-// 8. Set mono position 
-p = monoPos * 0.01; 
+// Mono output position
 
-panR = min(1, p * 2); 
-panL = min(1, (1 - p) * 2); 
+p = monoPos * 0.01;
 
-// 9. Output 
-spl0 = mono * panL; 
+panR = min(1, p * 2);
+panL = min(1, (1 - p) * 2);
+
+
+// Output
+
+spl0 = mono * panL;
 spl1 = mono * panR;
