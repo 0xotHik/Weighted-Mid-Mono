@@ -1,0 +1,72 @@
+desc: Weighted Mid Side Mono
+
+midDb:-8.4<-24,0,0.5>Mid Gain (dB)
+sideDb:0<-20,6,0.5>Side Gain (dB) / (-20 = OFF) 
+preferRight:1<0,1,1{Favor Left,Favor Right}>Preferred Guitar
+outDb:0<-18,6,0.5>Output Gain (dB)
+monoPos:50<0,100,1>Mono position (0=L, 50=Center, 100=R)
+
+@init
+
+midDb = -8.40;
+sideDb = -0.00;
+preferRight = 0;
+outDb = -0.37;
+monoPos = 56;
+
+DB_2_LOG = 0.11512925464970228420089957273422;
+
+lastMidDb = 999;
+lastSideDb = 999;
+lastOutDb = 999;
+
+midGain = 1;
+sideGain = 1;
+outGain = 1;
+
+@sample
+
+// Update Mid gain
+midDb != lastMidDb ? (
+midGain = exp(midDb * DB_2_LOG);
+lastMidDb = midDb;
+);
+
+// Update Side gain
+sideDb != lastSideDb ? (
+sideGain = sideDb <= -20 ? 0 : exp(sideDb * DB_2_LOG);
+lastSideDb = sideDb;
+);
+
+// Update output gain
+outDb != lastOutDb ? (
+outGain = exp(outDb * DB_2_LOG);
+lastOutDb = outDb;
+);
+
+// Extract Mid and Side
+mid = (spl0 + spl1) * 0.5;
+side = (spl1 - spl0) * 0.5;
+
+// Select preferred guitar
+preferRight < 0.5 ? (
+side = -side;
+);
+
+// Weighted Mid/Side mix
+mono = mid * midGain + side * sideGain;
+
+// Output level
+mono = mono * outGain;
+
+// Mono output 
+
+// 8. Set mono position 
+p = monoPos * 0.01; 
+
+panR = min(1, p * 2); 
+panL = min(1, (1 - p) * 2); 
+
+// 9. Output 
+spl0 = mono * panL; 
+spl1 = mono * panR;
